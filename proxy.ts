@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { parseSetCookie } from "cookie";
 import { checkSession } from "./lib/api/serverApi";
 
@@ -6,10 +7,11 @@ const privateRoutes = ["/profile", "/notes"];
 const publicRoutes = ["/sign-in", "/sign-up"];
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const accessToken = request.cookies.get("accessToken")?.value;
-  const refreshToken = request.cookies.get("refreshToken")?.value;
+  const cookieStore = await cookies();
+  const accessToken = cookieStore.get("accessToken")?.value;
+  const refreshToken = cookieStore.get("refreshToken")?.value;
 
+  const { pathname } = request.nextUrl;
   const isPublicRoute = publicRoutes.some((route) =>
     pathname.startsWith(route),
   );
@@ -17,54 +19,50 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith(route),
   );
 
-  if (accessToken) {
-    if (isPublicRoute) {
-      return NextResponse.redirect(new URL("/profile", request.url));
-    }
-    return NextResponse.next();
-  }
+  if (!accessToken) {
+    if (refreshToken) {
+      try {
+        const data = await checkSession();
+        const setCookie = data.headers["set-cookie"];
 
-  if (refreshToken) {
-    try {
-      const sessionRes = await checkSession();
-      const setCookie = sessionRes.headers["set-cookie"];
+        if (setCookie) {
+          const cookieArray = Array.isArray(setCookie)
+            ? setCookie
+            : [setCookie];
 
-      if (setCookie) {
-        const cookieArray = Array.isArray(setCookie) ? setCookie : [setCookie];
+          for (const cookieStr of cookieArray) {
+            const parsed = parseSetCookie(cookieStr);
+            if (parsed.value) {
+              cookieStore.set(parsed.name, parsed.value, parsed);
+            }
+          }
 
-        const cookiesMap = new Map(
-          request.cookies.getAll().map((c) => [c.name, c.value]),
-        );
-        for (const cookieStr of cookieArray) {
-          const parsed = parseSetCookie(cookieStr);
-          if (parsed.value) {
-            cookiesMap.set(parsed.name, parsed.value);
+          if (isPublicRoute) {
+            return NextResponse.redirect(new URL("/", request.url), {
+              headers: { Cookie: cookieStore.toString() },
+            });
+          }
+          if (isPrivateRoute) {
+            return NextResponse.next({
+              headers: { Cookie: cookieStore.toString() },
+            });
           }
         }
-        const cookieHeader = Array.from(
-          cookiesMap,
-          ([name, value]) => `${name}=${value}`,
-        ).join("; ");
-
-        const requestHeaders = new Headers(request.headers);
-        requestHeaders.set("cookie", cookieHeader);
-
-        const response = isPublicRoute
-          ? NextResponse.redirect(new URL("/profile", request.url))
-          : NextResponse.next({ request: { headers: requestHeaders } });
-
-        for (const cookieStr of cookieArray) {
-          response.headers.append("set-cookie", cookieStr);
-        }
-        return response;
+      } catch {
+        // сесію не вдалося оновити, вважаємо користувача неавторизованим
       }
-    } catch {
-      // сесію не вдалося оновити, вважаємо користувача неавторизованим
+    }
+
+    if (isPublicRoute) {
+      return NextResponse.next();
+    }
+    if (isPrivateRoute) {
+      return NextResponse.redirect(new URL("/sign-in", request.url));
     }
   }
 
-  if (isPrivateRoute) {
-    return NextResponse.redirect(new URL("/sign-in", request.url));
+  if (isPublicRoute) {
+    return NextResponse.redirect(new URL("/", request.url));
   }
 
   return NextResponse.next();
