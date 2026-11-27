@@ -4,6 +4,8 @@ A full-stack notes application built with Next.js (App Router). Users can sign u
 
 **Live demo:** https://notehub-nazar.vercel.app
 
+![NoteHub screenshot](docs/screenshot.png)
+
 ## Features
 
 - Authentication with cookie-based sessions (sign up, sign in, sign out, session refresh)
